@@ -1,14 +1,20 @@
 from __future__ import print_function
 from collections import namedtuple
 from email.header import Header
-from email.mime.text import MIMEText
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import make_msgid
+from html import escape
 import logging
 import os
+from pathlib import Path
 import re
+from random import Random
 import smtplib
 import sys
-from typing import Generator, List, Optional, Tuple
+from typing import Dict, Generator, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -87,36 +93,83 @@ def validate_dataframe(df: pd.DataFrame) -> List[str]:
 
     return errors
 
-MSG_TXT = """
-Happy Holidays {name}!
+GIFT_REVEAL_PATH = Path(__file__).resolve().parent / "assets" / "secret-snowflake-gift-reveal.gif"
 
-Joyce and I wish you a wonderful holiday season and a happy New Year!
-Please see your secret santa match below.
+MSG_TXT = """Happy holidays, {name}!
 
-Your match is: {match_name}
-Their email is: {match_email}
-Their mailing address is: {match_mailing_address}
-Their gift ideas: {match_gift_ideas}
+It’s Secret Snowflake time! This year, you’re shopping for {match_name}.
 
+Email
+{match_email}
 
-https://github.com/k-schmidt/secret_snowflake
+Mailing address
+{match_mailing_address}
+
+Gift inspiration
+{match_gift_ideas}
+
+Have fun picking something they’ll love!
+
+Happy gifting,
+Kyle & Joyce
 """
 
-MSG_HTML = """
-<html>
-  <body>
-    <h2 style="color:DodgerBlue;"><i>Happy Holidays {name}!</i></h2>
-    <p><i>Joyce and I hope you have a wonderful holiday season!<br>
-    Please see your secret santa match below.</i></p>
-
-    <p>
-    <i>Your match: {match_name} </i><br>
-    <i>Their email: {match_email} </i><br>
-    <i>Their mailing address: {match_mailing_address} </i><br>
-    <i>Their gift ideas: {match_gift_ideas} </i><br>
-    </p>
-
-    <p style="font-size:70%;">https://github.com/k-schmidt/secret_snowflake</p>
+MSG_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Your Secret Snowflake match</title>
+  </head>
+  <body style="margin:0;background-color:#faf5ef;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+      <tr>
+        <td align="center" style="padding:24px 12px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                 style="max-width:560px;background-color:#ffffff;border:1px solid #e6dcd2;
+                        border-radius:16px;">
+            <tr>
+              <td style="padding:24px 24px 4px;background-color:#8c2336;
+                         border-radius:15px 15px 0 0;">
+                <h1 style="margin:0;color:#ffffff;font:normal 30px/1.2 Georgia,serif;">
+                  <span aria-hidden="true">❄</span> Secret Snowflake
+                </h1>
+                <img src="cid:{gift_reveal_id}" alt="" width="232" height="136"
+                     style="display:block;max-width:100%;height:auto;margin:0 auto;border:0;">
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:24px;color:#24362b;font:16px/1.55 Arial,sans-serif;">
+                <p style="margin:0 0 16px;">Happy holidays, {name}!</p>
+                <p style="margin:0 0 16px;">It’s Secret Snowflake time!</p>
+                <div style="padding:16px;background-color:#eaf3eb;border-radius:10px;">
+                  <p style="margin:0;">This year, you’re shopping for</p>
+                  <h2 style="margin:2px 0 16px;color:#174b32;font:normal 26px/1.2 Georgia,serif;">
+                    {match_name}
+                  </h2>
+                  <p style="margin:0 0 12px;overflow-wrap:anywhere;">
+                    <strong>Email</strong><br>
+                    <a href="mailto:{match_email_href}" style="color:#174b32;">{match_email}</a>
+                  </p>
+                  <p style="margin:0 0 12px;">
+                    <strong>Mailing address</strong><br>{match_mailing_address}
+                  </p>
+                  <p style="margin:0;overflow-wrap:anywhere;">
+                    <strong>Gift inspiration</strong><br>{match_gift_ideas}
+                  </p>
+                </div>
+                <p style="margin:20px 0 16px;">
+                  Have fun picking something they’ll love!
+                </p>
+                <p style="margin:0;">Happy gifting,<br>Kyle &amp; Joyce</p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
 """
 
 def send_email(giver: Person, receiver: Person) -> bool:
@@ -132,31 +185,34 @@ def send_email(giver: Person, receiver: Person) -> bool:
     """
     try:
         message = MIMEMultipart("alternative")
-        message["Subject"] = Header(u"❄ Secret Santa Match ❄", "utf-8")
+        message["Subject"] = Header("Psst… your Secret Snowflake match is here ❄", "utf-8")
         message["From"] = config.GMAIL_EMAIL
         message["To"] = giver.email_address
-        part1 = MIMEText(
-            MSG_TXT.format(
-                name=giver.name,
-                match_name=receiver.name,
-                match_email=receiver.email_address,
-                match_mailing_address=receiver.mailing_address,
-                match_gift_ideas=receiver.gift_ideas,
-            ),
-            'plain'
+        details = {
+            "name": giver.name,
+            "match_name": receiver.name,
+            "match_email": receiver.email_address,
+            "match_mailing_address": receiver.mailing_address,
+            "match_gift_ideas": receiver.gift_ideas,
+        }
+        html_details = {
+            key: "<br>\n".join(escape(str(value)).splitlines()) for key, value in details.items()
+        }
+        gift_reveal_id = make_msgid(domain="secret-snowflake.example")
+        html = MSG_HTML.format(
+            match_email_href=quote(receiver.email_address, safe="@"),
+            gift_reveal_id=gift_reveal_id[1:-1],
+            **html_details,
         )
-        part2 = MIMEText(
-            MSG_HTML.format(
-                name=giver.name,
-                match_name=receiver.name,
-                match_email=receiver.email_address,
-                match_mailing_address=receiver.mailing_address,
-                match_gift_ideas=receiver.gift_ideas,
-            ),
-            'html',
-        )
-        message.attach(part1)
-        message.attach(part2)
+        gift_reveal = MIMEImage(GIFT_REVEAL_PATH.read_bytes(), _subtype="gif")
+        gift_reveal["Content-ID"] = gift_reveal_id
+        gift_reveal["Content-Disposition"] = "inline"
+
+        html_with_gif = MIMEMultipart("related", type="text/html")
+        html_with_gif.attach(MIMEText(html, "html", "utf-8"))
+        html_with_gif.attach(gift_reveal)
+        message.attach(MIMEText(MSG_TXT.format(**details), "plain", "utf-8"))
+        message.attach(html_with_gif)
 
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
             server.login(config.GMAIL_EMAIL, config.GMAIL_PW)
@@ -180,85 +236,63 @@ def send_email(giver: Person, receiver: Person) -> bool:
 
 def gen_matches(
     df: pd.DataFrame,
-    max_attempts: int = 100,
-    attempt: int = 0,
     random_seed: Optional[int] = None
 ) -> Generator[Tuple[Person, Person], None, None]:
     """
-    Generate matches for each entered candidate
+    Find a complete one-to-one draw before yielding assignments.
 
     Args:
         df: DataFrame of candidates
-        max_attempts: Maximum number of retry attempts to prevent infinite recursion
-        attempt: Current attempt number (used internally for recursion tracking)
-        random_seed: Optional random seed for reproducible matching (useful for testing)
+        random_seed: Optional seed for a reproducible draw
     """
-    if attempt >= max_attempts:
-        raise RuntimeError(
-            f"Could not generate valid matches after {max_attempts} attempts. "
-            "Check NO_MATCH_LIST constraints - they may make matching impossible."
-        )
-
-    # Build set of forbidden matches from NO_MATCH_LIST
-    no_match_set = set(config.NO_MATCH_LIST)
-
-    already_matched = set()
-    already_gave = set()  # Track who has already given a gift
-    all_emails = df['email_address'].tolist()
-
-    for email in all_emails:
-        # Skip if this person has already given a gift
-        if email in already_gave:
-            continue
-
-        # Find available match candidates
-        available_matches = [
-            m for m in all_emails
-            if (m != email and
-                (email, m) not in no_match_set and
-                m not in already_matched)
+    people = {
+        row.email_address: Person(row.name, row.email_address, row.mailing_address, row.gift_ideas)
+        for row in df.itertuples(index=False)
+    }
+    forbidden_pairs = {
+        (giver.casefold(), receiver.casefold())
+        for giver, receiver in config.NO_MATCH_LIST
+        if giver and receiver
+    }
+    normalized_emails = {email: email.casefold() for email in people}
+    rng = Random(random_seed)
+    candidates: Dict[str, List[str]] = {}
+    for giver in people:
+        recipients = [
+            receiver for receiver in people
+            if receiver != giver
+            and (normalized_emails[giver], normalized_emails[receiver]) not in forbidden_pairs
         ]
+        rng.shuffle(recipients)
+        candidates[giver] = recipients
 
-        # Check if we have any valid matches available
-        if not available_matches:
-            # Deadlock detected - no valid matches left
-            # Reset and try a different matching order
-            yield from gen_matches(
-                df.sample(frac=1, random_state=random_seed).reset_index(drop=True),
-                max_attempts,
-                attempt + 1,
-                random_seed
-            )
-            return
+    givers_by_receiver: Dict[str, str] = {}
 
-        # Select a random match from available options
-        match_df = df[df['email_address'].isin(available_matches)].sample(random_state=random_seed)
-        match_email = match_df.iloc[0]['email_address']
+    def assign_receiver(giver: str, visited: Set[str]) -> bool:
+        """Find a receiver for a giver, reassigning earlier givers along the way."""
+        for receiver in candidates[giver]:
+            if receiver in visited:
+                continue
+            visited.add(receiver)
+            previous_giver = givers_by_receiver.get(receiver)
+            if previous_giver is None or assign_receiver(previous_giver, visited):
+                givers_by_receiver[receiver] = giver
+                return True
+        return False
 
-        # Cache the lookup for the giving person to avoid repeated searches
-        giving_person_df = df.loc[df['email_address'] == email]
+    giver_order = list(people)
+    rng.shuffle(giver_order)
+    for giver in giver_order:
+        if not assign_receiver(giver, set()):
+            raise RuntimeError("No complete draw is possible with the current NO_MATCH_LIST.")
 
-        receiving_person = Person(
-            name=match_df.iloc[0]['name'],
-            email_address=match_df.iloc[0]['email_address'],
-            mailing_address=match_df.iloc[0]['mailing_address'],
-            gift_ideas=match_df.iloc[0]['gift_ideas'],
-        )
-        giving_person = Person(
-            name=giving_person_df['name'].iloc[0],
-            email_address=giving_person_df['email_address'].iloc[0],
-            mailing_address=giving_person_df['mailing_address'].iloc[0],
-            gift_ideas=giving_person_df['gift_ideas'].iloc[0],
-        )
-        already_matched.add(match_email)
-        already_gave.add(email)  # Mark this person as having given
-        print(giving_person.name, receiving_person.name)
-
-        yield (giving_person, receiving_person)
+    receivers_by_giver = {giver: receiver for receiver, giver in givers_by_receiver.items()}
+    for email, giver in people.items():
+        yield giver, people[receivers_by_giver[email]]
 
 def main(responses_path: str) -> None:
     """
-    Generates random matches from a csv file
+    Preview a draw and send its assignments after terminal confirmation.
 
     Args:
         responses_path: Path to input csv
@@ -266,12 +300,6 @@ def main(responses_path: str) -> None:
     logging.info("=" * 60)
     logging.info("Starting Secret Snowflake matching process")
     logging.info("=" * 60)
-
-    # Validate environment variables
-    if not config.GMAIL_EMAIL or not config.GMAIL_PW:
-        logging.error("Missing Gmail credentials in .env file")
-        logging.error("Please ensure GMAIL_EMAIL and GMAIL_PW are set in .env")
-        sys.exit(1)
 
     # Check for optional random seed for reproducibility
     random_seed = None
@@ -339,6 +367,31 @@ def main(responses_path: str) -> None:
         sys.exit(1)
     except Exception as e:
         logging.error(f"Unexpected error during match generation: {e}")
+        sys.exit(1)
+
+    print("\nReview matches (giver -> recipient)")
+    for giver, receiver in matches:
+        print(
+            f"  {giver.name} <{giver.email_address}> -> "
+            f"{receiver.name} <{receiver.email_address}>"
+        )
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        logging.info("Preview only. Email delivery requires an interactive terminal.")
+        return
+
+    try:
+        confirmation = input("\nType SEND to email these matches, or press Enter to cancel. ")
+    except (EOFError, KeyboardInterrupt):
+        confirmation = ""
+
+    if confirmation != "SEND":
+        logging.info("Email delivery cancelled.")
+        return
+
+    if not config.GMAIL_EMAIL or not config.GMAIL_PW:
+        logging.error("Missing Gmail credentials in .env file")
+        logging.error("Please ensure GMAIL_EMAIL and GMAIL_PW are set in .env")
         sys.exit(1)
 
     # Send emails and track results

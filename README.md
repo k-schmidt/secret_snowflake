@@ -4,7 +4,7 @@ A Python-based Secret Santa gift exchange manager that automatically generates r
 
 ## Features
 
-- Random matching algorithm with intelligent backtracking for deadlock resolution
+- Randomized one-to-one matching
 - Constraint support (prevent specific pairings, family members, previous year matches)
 - Automatic email notifications via Gmail SMTP
 - CSV-based participant management
@@ -14,7 +14,7 @@ A Python-based Secret Santa gift exchange manager that automatically generates r
 
 ## Requirements
 
-- Python 3.7+
+- Python 3.12
 - pandas
 - python-dotenv
 
@@ -34,7 +34,7 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 
 3. Install dependencies:
 ```bash
-pip install pandas python-dotenv
+pip install -r requirements.txt
 ```
 
 ## Setup
@@ -81,12 +81,14 @@ Gmail requires App Passwords for SMTP access:
 
 ### 3. Prepare Participant Data
 
-Create a CSV file at `data/schmidt+_2025.csv` with the following columns:
+Download the response tab as a CSV and update `PATH_RESPONSES` in `configs/config.py`
+to point to it. For the 2026 draw, use `data/secret_snowflake_2026.csv`. The first row
+is the header, and the job reads these six columns in order:
 
 ```csv
-timestamp,email_address,name,mailing_address,gift_ideas
-2025-11-25,kyle@example.com,Kyle Schmidt,123 Main St,Books and tech gadgets
-2025-11-25,joyce@example.com,Joyce,456 Oak Ave,Art supplies
+timestamp,email_address,name,mailing_address,gift_ideas,optional_no_match
+2026-11-25,kyle@example.com,Kyle Schmidt,123 Main St,Books and tech gadgets,
+2026-11-25,joyce@example.com,Joyce,456 Oak Ave,Art supplies,
 ...
 ```
 
@@ -96,6 +98,8 @@ Required columns:
 - `name`: Participant's display name
 - `mailing_address`: Full mailing address
 - `gift_ideas`: Gift preferences and ideas
+
+Review `optional_no_match` responses when preparing `NO_MATCH_LIST`. The column can be blank.
 
 ### 4. Configure Matching Constraints
 
@@ -119,33 +123,16 @@ NO_MATCH_LIST = [
 
 ## Usage
 
-Run the matching and email sending:
+Run the job in a terminal to preview the complete draw.
 
 ```bash
 python main.py
 ```
 
-The program will:
-1. Load and validate participant data from CSV
-2. Generate matches respecting all constraints
-3. Send personalized emails to each giver with their match details
-4. Log all activity to `secret_snowflake.log`
-
-### Output
-
-Console output shows match generation and email sending progress:
-```
-2025-11-25 10:30:00 - INFO - Starting Secret Snowflake matching process
-2025-11-25 10:30:00 - INFO - Loaded 10 participants
-2025-11-25 10:30:00 - INFO - Data validation passed
-2025-11-25 10:30:00 - INFO - Generating matches...
-Kyle Schmidt Julian
-Joyce Madison Carbajales
-...
-2025-11-25 10:30:01 - INFO - Successfully generated 10 matches
-2025-11-25 10:30:05 - INFO - ✓ Email sent to Kyle Schmidt (kyle@example.com)
-...
-```
+Review each giver and recipient in the terminal. Type `SEND` to email the exact
+assignments shown, or press Enter to exit without sending. Each new run presents a
+draw for review. Piped or redirected runs display the preview and exit without
+sending. The job writes delivery results to `secret_snowflake.log`.
 
 ## Code Style
 
@@ -175,21 +162,13 @@ isort main.py configs/
 
 ### Matching Algorithm
 
-The `gen_matches()` function implements a constraint-satisfaction algorithm with backtracking:
-
-1. **Constraint Tracking**: Uses two sets to ensure:
-   - Each person gives to exactly one other person (`already_gave`)
-   - Each person receives from exactly one other person (`already_matched`)
-
-2. **Random Selection**: For each giver, randomly selects from available valid recipients
-
-3. **Deadlock Recovery**: If no valid matches remain, reshuffles participants and retries (up to 100 attempts)
-
-4. **Validation**: Ensures exactly N matches are generated for N participants
+`gen_matches()` shuffles the giver order and each giver's eligible recipients. It can
+reassign earlier matches to make room for a giver with fewer options. The job prepares
+the entire draw before sending emails. Each participant gives and receives exactly one gift.
 
 ### Email Notifications
 
-Each giver receives an HTML email containing:
+Each giver receives the same match details in HTML and plain text:
 - Recipient's name
 - Recipient's email address
 - Recipient's mailing address
@@ -205,7 +184,7 @@ Each giver receives an HTML email containing:
 
 ### Match Generation Fails
 
-**Problem**: "Could not generate valid matches after 100 attempts"
+**Problem**: "No complete draw is possible with the current NO_MATCH_LIST."
 
 **Solution**: Your `NO_MATCH_LIST` constraints may be too restrictive. Review the constraints to ensure a valid matching is possible.
 
@@ -221,9 +200,9 @@ Each giver receives an HTML email containing:
 secret_snowflake/
 ├── main.py                    # Main application logic
 ├── configs/
-│   └── config.py             # Configuration and constraints
+│   └── config.py             # Local configuration and constraints (gitignored)
 ├── data/
-│   └── schmidt+_2025.csv     # Participant data (gitignored)
+│   └── secret_snowflake_2026.csv  # Participant data (gitignored)
 ├── .env                      # Environment variables (gitignored)
 ├── secret_snowflake.log      # Application logs (gitignored)
 ├── CLAUDE.md                 # Project coding guidelines
